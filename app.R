@@ -157,7 +157,7 @@ radioButtons(
   choices = c("Above water", "Below water"),
   selected = character(0)  # 👈 nothing selected by default
 ),
-
+downloadButton("export_zip", "📦 Export Annotations"),
 hr(),
 
   textOutput("img_name")
@@ -176,6 +176,45 @@ hr(),
 
 # ---- SERVER ----
 server <- function(input, output, session) {
+
+output$export_zip <- downloadHandler(
+  filename = function() {
+    paste0("shark_annotations_", Sys.Date(), ".zip")
+  },
+  content = function(file) {
+
+    audited <- safe_read_audit(audit_path)
+
+    if (nrow(audited) == 0) {
+      stop("No annotations to export")
+    }
+
+    # temp dir
+    tmp_dir <- tempdir()
+
+    # write CSV
+    csv_path <- file.path(tmp_dir, "annotations.csv")
+    write.csv(audited, csv_path, row.names = FALSE)
+
+    # copy images
+    img_dir <- "/srv/shiny-server/shark_annotate/www/images/"
+    imgs <- unique(audited$Imagename)
+
+    img_paths <- file.path(img_dir, imgs)
+    img_paths <- img_paths[file.exists(img_paths)]
+
+    file.copy(img_paths, tmp_dir, overwrite = TRUE)
+
+    # zip everything
+    oldwd <- setwd(tmp_dir)
+    on.exit(setwd(oldwd))
+
+    zip::zip(
+      zipfile = file,
+      files = c("annotations.csv", basename(img_paths))
+    )
+  }
+)
 
 output$global_progress <- renderUI({
 
@@ -339,7 +378,7 @@ observeEvent(input$add_box, {
       BRx = b$xmax,
       BRy = b$ymax,
       Conf = 1.0,
-      Detectid = paste0("user_", Sys.time()),
+      Detectid = paste0("user_", seq_len(n())),
       source = "user"
     )
 
@@ -453,7 +492,7 @@ observeEvent(input$save, {
 
     new_data <- rv$boxes %>%
       mutate(
-        annotation_id = paste0("ann_", seq_len(n()), "_", Sys.time()),
+        annotation_id = paste0("ann_", seq_len(n())),
         status = "accepted",
         audit_datetime = Sys.time(),
         user_id = input$user_id,
